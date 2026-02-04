@@ -1,0 +1,103 @@
+scenario:
+  name: "订单下单完整链路"
+  description: "模拟真实下单流程，包含库存扣减、支付、回调"
+  
+  # 全局配置
+  config:
+    concurrency: 100          # 并发用户数
+    ramp_up: 30s             # 爬坡时间
+    duration: 5m              # 持续时间
+    think_time: 1-3s          # 思考时间范围
+    
+  # 参数定义（支持分布）
+  params:
+    userId:
+      type: range
+      min: 1000
+      max: 10000
+    productId:
+      type: weighted
+      values:
+        - value: "P001"
+          weight: 0.3
+        - value: "P002"
+          weight: 0.7
+    quantity:
+      type: normal
+      mean: 2
+      stddev: 1
+  
+  # 业务步骤
+  steps:
+    # 步骤1: 查询商品信息
+    - name: "查询商品"
+      type: api
+      method: GET
+      url: "http://api.example.com/products/${productId}"
+      extract:
+        stock: "$.data.stock"
+        price: "$.data.price"
+      validate:
+        - expression: "${stock} > 0"
+          error: "商品无库存"
+    
+    # 步骤2: 创建订单
+    - name: "创建订单"
+      type: api
+      method: POST
+      url: "http://api.example.com/orders"
+      body:
+        userId: "${userId}"
+        productId: "${productId}"
+        quantity: "${quantity}"
+        price: "${price}"
+      extract:
+        orderId: "$.data.orderId"
+      depends_on: ["查询商品"]
+    
+    # 步骤3: 扣减库存（SQL 直接执行）
+    - name: "扣减库存"
+      type: sql
+      datasource: "order_db"
+      sql: |
+        UPDATE product_stock 
+        SET stock = stock - ? 
+        WHERE product_id = ? AND stock >= ?
+      params: ["${quantity}", "${productId}", "${quantity}"]
+      validate:
+        - expression: "${affectedRows} == 1"
+          error: "库存扣减失败"
+      depends_on: ["创建订单"]
+    
+    # 步骤4: 支付（条件执行）
+    - name: "支付订单"
+      type: api
+      method: POST
+      url: "http://api.example.com/payments"
+      condition: "${orderId} != null"
+      body:
+        orderId: "${orderId}"
+        amount: "${price * quantity}"
+      extract:
+        paymentId: "$.data.paymentId"
+      depends_on: ["扣减库存"]
+    
+    # 步骤5: 支付回调（异步等待）
+    - name: "支付回调"
+      type: api
+      method: POST
+      url: "http://api.example.com/payments/${paymentId}/callback"
+      wait_for: "支付订单"
+      timeout: 10s
+      depends_on: ["支付订单"]
+    
+    # 步骤6: 更新订单状态
+    - name: "更新订单状态"
+      type: sql
+      datasource: "order_db"
+      sql: |
+        UPDATE orders 
+        SET status = 'PAID', paid_at = NOW() 
+        WHERE order_id = ?
+      params: ["${orderId}"]
+      depends_on: ["支付回调"]

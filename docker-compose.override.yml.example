@@ -1,0 +1,19 @@
+version: '3.8'
+
+# Example override file for custom configuration
+# Copy this file to docker-compose.override.yml and modify as needed
+
+services:
+  buscope-api:
+    environment:
+      # Override default database connection
+      SPRING_DATASOURCE_URL: jdbc:mysql://your-mysql-host:3306/buscope
+      SPRING_DATASOURCE_USERNAME: your-username
+      SPRING_DATASOURCE_PASSWORD: your-password
+      
+      # Override Redis connection
+      SPRING_DATA_REDIS_HOST: your-redis-host
+      SPRING_DATA_REDIS_PORT: 6379
+      
+      # JVM options
+      JAVA_OPTS: "-Xmx2g -Xms1g"
