@@ -145,6 +145,21 @@ public class ScenarioExecutor {
         return true;
     }
 
+    /**
+     * 执行单个步骤
+     * 
+     * <p>根据步骤类型（API 或 SQL）调用相应的执行器，处理变量替换和提取：
+     * <ol>
+     *   <li>替换变量：将 URL、SQL、body 中的 ${variable} 替换为实际值</li>
+     *   <li>执行步骤：调用 HTTP 或 SQL 执行器</li>
+     *   <li>提取变量：从响应中提取变量供后续步骤使用</li>
+     * </ol></p>
+     * 
+     * @param stepDef 步骤定义
+     * @param context 变量上下文（包含已生成的参数和已提取的变量）
+     * @param stepResults 已执行步骤的结果（用于条件判断等，当前未使用）
+     * @return 步骤执行结果
+     */
     private StepExecutionResult executeStep(StepDefinition stepDef, Map<String, Object> context,
                                            Map<String, StepExecutionResult> stepResults) {
         StepExecutionResult result = new StepExecutionResult();
@@ -152,7 +167,7 @@ public class ScenarioExecutor {
         result.setStartTime(System.currentTimeMillis());
 
         try {
-            // Substitute variables in URL, SQL, body, etc.
+            // 替换变量：将模板中的 ${variable} 替换为上下文中的实际值
             String processedUrl = substituteVariables(stepDef.getUrl(), context);
             String processedSql = substituteVariables(stepDef.getSql(), context);
             Map<String, Object> processedBody = substituteVariablesInMap(stepDef.getBody(), context);
@@ -160,13 +175,14 @@ public class ScenarioExecutor {
 
             switch (stepDef.getType()) {
                 case API:
+                    // 执行 HTTP 请求
                     HttpRequestExecutor.HttpResponse httpResponse = httpRequestExecutor.execute(
                             stepDef.getMethod(), processedUrl, stepDef.getHeaders(), processedBody);
                     result.setHttpResponse(httpResponse);
                     result.setError(httpResponse.isError());
                     result.setErrorMessage(httpResponse.getErrorMessage());
                     
-                    // Extract variables
+                    // 从响应中提取变量：根据 extract 规则从 JSON 响应中提取值
                     if (!httpResponse.isError() && httpResponse.getBody() != null) {
                         Map<String, Object> extracted = variableExtractor.extract(stepDef.getExtract(), 
                                 httpResponse.getBody());
@@ -175,16 +191,18 @@ public class ScenarioExecutor {
                     break;
 
                 case SQL:
+                    // 执行 SQL 语句
                     SqlRequestExecutor.SqlResponse sqlResponse = sqlRequestExecutor.execute(
                             stepDef.getDatasource(), processedSql, processedParams);
                     result.setSqlResponse(sqlResponse);
                     result.setError(sqlResponse.isError());
                     result.setErrorMessage(sqlResponse.getErrorMessage());
                     
-                    // Extract variables from SQL result (if needed)
+                    // 从 SQL 结果中提取变量：将影响行数和查询结果提取为变量
                     if (!sqlResponse.isError() && sqlResponse.getRows() != null && !sqlResponse.getRows().isEmpty()) {
                         Map<String, Object> extracted = new HashMap<>();
                         extracted.put("affectedRows", sqlResponse.getAffectedRows());
+                        // 如果只有一行结果，将整行数据提取为变量
                         if (sqlResponse.getRows().size() == 1) {
                             extracted.putAll(sqlResponse.getRows().get(0));
                         }
@@ -208,17 +226,36 @@ public class ScenarioExecutor {
         return result;
     }
 
+    /**
+     * 替换字符串模板中的变量
+     * 
+     * <p>将模板中的 ${variableName} 替换为上下文中的实际值</p>
+     * 
+     * @param template 包含 ${variable} 的模板字符串
+     * @param context 变量上下文
+     * @return 替换后的字符串
+     */
     private String substituteVariables(String template, Map<String, Object> context) {
         if (template == null) {
             return null;
         }
         String result = template;
+        // 遍历上下文，替换所有匹配的变量
         for (Map.Entry<String, Object> entry : context.entrySet()) {
             result = result.replace("${" + entry.getKey() + "}", String.valueOf(entry.getValue()));
         }
         return result;
     }
 
+    /**
+     * 替换 Map 中的变量
+     * 
+     * <p>递归处理 Map 中的字符串值，替换其中的变量引用</p>
+     * 
+     * @param map 包含变量的 Map
+     * @param context 变量上下文
+     * @return 替换后的 Map
+     */
     private Map<String, Object> substituteVariablesInMap(Map<String, Object> map, Map<String, Object> context) {
         if (map == null) {
             return null;
@@ -226,6 +263,7 @@ public class ScenarioExecutor {
         Map<String, Object> result = new HashMap<>();
         for (Map.Entry<String, Object> entry : map.entrySet()) {
             Object value = entry.getValue();
+            // 如果值是字符串，进行变量替换；否则直接使用原值
             if (value instanceof String) {
                 result.put(entry.getKey(), substituteVariables((String) value, context));
             } else {
@@ -235,6 +273,15 @@ public class ScenarioExecutor {
         return result;
     }
 
+    /**
+     * 替换 List 中的变量
+     * 
+     * <p>处理 List 中的字符串元素，替换其中的变量引用</p>
+     * 
+     * @param list 包含变量的 List
+     * @param context 变量上下文
+     * @return 替换后的 List
+     */
     private List<Object> substituteVariablesInList(List<Object> list, Map<String, Object> context) {
         if (list == null) {
             return null;
@@ -244,13 +291,25 @@ public class ScenarioExecutor {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * 场景执行结果
+     * 
+     * <p>包含整个场景的执行结果，包括所有步骤的执行情况</p>
+     */
     public static class ExecutionResult {
+        /** 请求 ID（唯一标识一次业务请求） */
         private String requestId;
+        /** 场景开始执行时间（毫秒时间戳） */
         private long startTime;
+        /** 场景结束执行时间（毫秒时间戳） */
         private long endTime;
+        /** 场景总执行耗时（毫秒） */
         private int durationMs;
+        /** 是否发生错误 */
         private boolean error;
+        /** 错误消息 */
         private String errorMessage;
+        /** 每个步骤的执行结果映射：步骤名称 -> 步骤执行结果 */
         private Map<String, StepExecutionResult> stepResults = new HashMap<>();
 
         // Getters and setters
@@ -276,15 +335,29 @@ public class ScenarioExecutor {
         public void setStepResults(Map<String, StepExecutionResult> stepResults) { this.stepResults = stepResults; }
     }
 
+    /**
+     * 步骤执行结果
+     * 
+     * <p>包含单个步骤的执行结果，包括执行时间、响应、提取的变量等</p>
+     */
     public static class StepExecutionResult {
+        /** 步骤名称 */
         private String stepName;
+        /** 步骤开始执行时间（毫秒时间戳） */
         private long startTime;
+        /** 步骤结束执行时间（毫秒时间戳） */
         private long endTime;
+        /** 步骤执行耗时（毫秒） */
         private int durationMs;
+        /** 是否发生错误 */
         private boolean error;
+        /** 错误消息 */
         private String errorMessage;
+        /** 从步骤响应中提取的变量（供后续步骤使用） */
         private Map<String, Object> variables;
+        /** HTTP 响应（API 步骤） */
         private HttpRequestExecutor.HttpResponse httpResponse;
+        /** SQL 响应（SQL 步骤） */
         private SqlRequestExecutor.SqlResponse sqlResponse;
 
         // Getters and setters

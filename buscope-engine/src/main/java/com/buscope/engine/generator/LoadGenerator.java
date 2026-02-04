@@ -124,18 +124,19 @@ public class LoadGenerator {
             }
         }, 0, 1, TimeUnit.SECONDS);
 
-        // Wait for completion
+        // 等待所有线程完成
         try {
             completionLatch.await(duration.getSeconds() + rampUp.getSeconds() + 60, TimeUnit.SECONDS);
-            rampUpTask.cancel(false);
+            rampUpTask.cancel(false); // 取消爬坡任务
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            // 关闭线程池
             executor.shutdown();
             try {
                 executor.awaitTermination(30, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                executor.shutdownNow();
+                executor.shutdownNow(); // 强制关闭
             }
         }
 
@@ -143,15 +144,26 @@ public class LoadGenerator {
         loadExecution.setStatus(LoadExecution.Status.COMPLETED);
     }
 
+    /**
+     * 运行用户会话
+     * 
+     * <p>模拟一个用户的行为：循环执行场景，直到压测时间结束。
+     * 每次执行后会有思考时间（think time），模拟真实用户的操作间隔。</p>
+     * 
+     * @param loadExecution 负载执行对象
+     * @param endTime 压测结束时间
+     */
     private void runUserSession(LoadExecution loadExecution, LocalDateTime endTime) {
         while (LocalDateTime.now().isBefore(endTime)) {
+            // 生成唯一请求 ID
             String requestId = UUID.randomUUID().toString();
+            // 执行场景
             ScenarioExecutor.ExecutionResult result = scenarioExecutor.execute(
                     loadExecution.getPlan(), requestId);
             
             loadExecution.addResult(result);
 
-            // Think time
+            // 思考时间：模拟用户操作间隔（如 "1-3s" 表示随机等待 1-3 秒）
             Duration thinkTime = parseDuration(loadExecution.getPlan().getConfig().getThinkTime());
             if (thinkTime.toMillis() > 0) {
                 try {
@@ -164,6 +176,20 @@ public class LoadGenerator {
         }
     }
 
+    /**
+     * 解析持续时间字符串
+     * 
+     * <p>支持多种格式：
+     * <ul>
+     *   <li>"30s" - 30 秒</li>
+     *   <li>"5m" - 5 分钟</li>
+     *   <li>"1h" - 1 小时</li>
+     *   <li>纯数字 - 视为秒数</li>
+     * </ul></p>
+     * 
+     * @param durationStr 持续时间字符串
+     * @return Duration 对象
+     */
     private Duration parseDuration(String durationStr) {
         if (durationStr == null || durationStr.isEmpty()) {
             return Duration.ZERO;
@@ -177,15 +203,28 @@ public class LoadGenerator {
         } else if (durationStr.endsWith("h")) {
             return Duration.ofHours(Long.parseLong(durationStr.substring(0, durationStr.length() - 1)));
         } else {
-            // Try parsing as seconds
+            // 尝试解析为秒数
             return Duration.ofSeconds(Long.parseLong(durationStr));
         }
     }
 
+    /**
+     * 获取负载执行对象
+     * 
+     * @param executionId 执行 ID
+     * @return 负载执行对象，如果不存在返回 null
+     */
     public LoadExecution getLoadExecution(Long executionId) {
         return activeExecutions.get(executionId);
     }
 
+    /**
+     * 停止负载测试
+     * 
+     * <p>将执行状态设置为 CANCELLED，停止压测</p>
+     * 
+     * @param executionId 执行 ID
+     */
     public void stopLoadTest(Long executionId) {
         LoadExecution loadExecution = activeExecutions.get(executionId);
         if (loadExecution != null) {
@@ -193,15 +232,32 @@ public class LoadGenerator {
         }
     }
 
+    /**
+     * 负载执行对象
+     * 
+     * <p>包含负载测试的执行状态和结果</p>
+     */
     public static class LoadExecution {
+        /** 执行 ID */
         private Long executionId;
+        /** 执行计划 */
         private ExecutionPlan plan;
+        /** 开始时间 */
         private LocalDateTime startTime;
+        /** 结束时间 */
         private LocalDateTime endTime;
+        /** 执行状态 */
         private Status status;
+        /** 错误消息 */
         private String errorMessage;
+        /** 执行结果列表（线程安全） */
         private List<ScenarioExecutor.ExecutionResult> results = new CopyOnWriteArrayList<>();
 
+        /**
+         * 添加执行结果
+         * 
+         * @param result 场景执行结果
+         */
         public void addResult(ScenarioExecutor.ExecutionResult result) {
             results.add(result);
         }
@@ -228,8 +284,18 @@ public class LoadGenerator {
         public List<ScenarioExecutor.ExecutionResult> getResults() { return results; }
         public void setResults(List<ScenarioExecutor.ExecutionResult> results) { this.results = results; }
 
+        /**
+         * 执行状态枚举
+         */
         public enum Status {
-            RUNNING, COMPLETED, FAILED, CANCELLED
+            /** 运行中 */
+            RUNNING, 
+            /** 已完成 */
+            COMPLETED, 
+            /** 执行失败 */
+            FAILED, 
+            /** 已取消 */
+            CANCELLED
         }
     }
 }

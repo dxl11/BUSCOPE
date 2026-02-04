@@ -24,6 +24,19 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * 执行控制 Controller
+ * 
+ * <p>提供压测执行的控制接口：
+ * <ul>
+ *   <li>启动执行：解析场景 DSL，创建执行记录，启动负载测试和指标采集</li>
+ *   <li>查询执行：列出所有执行记录或按场景筛选</li>
+ *   <li>停止执行：取消正在运行的压测</li>
+ *   <li>触发分析：执行完成后触发指标关联和分析</li>
+ * </ul></p>
+ * 
+ * @author BUSCOPE
+ */
 @RestController
 @RequestMapping("/api/executions")
 @Slf4j
@@ -53,17 +66,33 @@ public class ExecutionController {
     @Autowired
     private MetricCorrelationEngine correlationEngine;
 
+    /**
+     * 启动压测执行
+     * 
+     * <p>流程：
+     * <ol>
+     *   <li>查询场景定义</li>
+     *   <li>解析 DSL 并构建执行计划</li>
+     *   <li>创建执行记录</li>
+     *   <li>启动系统指标采集（每 5 秒采集一次）</li>
+     *   <li>启动负载测试（异步执行）</li>
+     * </ol></p>
+     * 
+     * @param request 启动请求，包含场景 ID 和执行名称
+     * @return 执行记录信息
+     */
     @PostMapping
     public ResponseEntity<?> startExecution(@RequestBody StartExecutionRequest request) {
         try {
+            // 查询场景
             Scenario scenario = scenarioRepository.findById(request.getScenarioId())
                     .orElseThrow(() -> new RuntimeException("Scenario not found"));
 
-            // Parse DSL and build execution plan
+            // 解析 DSL 并构建执行计划
             ScenarioDefinition scenarioDef = dslParser.parse(scenario.getDslContent());
             ExecutionPlan plan = executionPlanBuilder.build(scenarioDef);
 
-            // Create execution record
+            // 创建执行记录
             Execution execution = new Execution();
             execution.setScenarioId(request.getScenarioId());
             execution.setExecutionName(request.getExecutionName() != null ? 
@@ -72,10 +101,10 @@ public class ExecutionController {
             execution.setStatus(Execution.ExecutionStatus.RUNNING);
             execution = executionRepository.save(execution);
 
-            // Start system metrics collection
+            // 启动系统指标采集：每 5 秒采集一次 CPU、内存、GC 等指标
             systemMetricsCollector.startCollecting(execution.getId(), 5);
 
-            // Start load test
+            // 启动负载测试：异步执行，不阻塞当前请求
             LoadGenerator.LoadExecution loadExecution = loadGenerator.startLoadTest(plan, execution.getId());
 
             return ResponseEntity.ok(new ExecutionResponse(execution));

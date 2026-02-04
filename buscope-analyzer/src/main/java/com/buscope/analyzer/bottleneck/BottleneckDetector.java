@@ -116,12 +116,15 @@ public class BottleneckDetector {
                 evidence.setAffectedRequests(metrics.size());
                 bottleneck.setEvidence(evidence);
 
-                // Infer root cause
+                // 推断根本原因：根据延迟特征和并发量推断可能的原因
                 if (p99 > 500 && metrics.size() > 100) {
+                    // P99 > 500ms 且执行次数多：高并发下的索引竞争或表锁
                     bottleneck.setRootCause("高并发下索引竞争或表锁等待");
                 } else if (p95 > 200) {
+                    // P95 > 200ms：执行计划不佳或缺少索引
                     bottleneck.setRootCause("SQL执行计划不佳或缺少索引");
                 } else {
+                    // 其他情况：一般性优化建议
                     bottleneck.setRootCause("SQL执行时间较长，需要优化");
                 }
 
@@ -132,15 +135,25 @@ public class BottleneckDetector {
         return bottlenecks;
     }
 
+    /**
+     * 检测锁竞争瓶颈
+     * 
+     * <p>统计所有 SQL 的锁等待时间，计算 P95/P99。
+     * 如果 P95 > 20ms 或 P99 > 50ms，识别为锁竞争瓶颈。</p>
+     * 
+     * @param executionId 执行 ID
+     * @return 检测到的锁竞争瓶颈列表
+     */
     private List<Bottleneck> detectLockContention(Long executionId) {
         List<Bottleneck> bottlenecks = new ArrayList<>();
         
         List<SqlMetric> sqlMetrics = sqlMetricRepository.findByExecutionId(executionId);
         
+        // 提取所有锁等待时间（> 0）并排序
         List<Integer> lockWaits = sqlMetrics.stream()
                 .map(SqlMetric::getLockWaitMs)
                 .filter(Objects::nonNull)
-                .filter(wait -> wait > 0)
+                .filter(wait -> wait > 0) // 只统计有锁等待的记录
                 .sorted()
                 .collect(Collectors.toList());
 
@@ -148,9 +161,11 @@ public class BottleneckDetector {
             return bottlenecks;
         }
 
+        // 计算锁等待时间的分位数
         int p95 = lockWaits.get((int) (lockWaits.size() * 0.95));
         int p99 = lockWaits.get(Math.min((int) (lockWaits.size() * 0.99), lockWaits.size() - 1));
 
+        // 判断是否存在锁竞争：P95 > 20ms 或 P99 > 50ms
         if (p95 > 20 || p99 > 50) {
             Bottleneck bottleneck = new Bottleneck();
             bottleneck.setType(BottleneckType.LOCK_CONTENTION);
@@ -171,6 +186,18 @@ public class BottleneckDetector {
         return bottlenecks;
     }
 
+    /**
+     * 检测资源瓶颈
+     * 
+     * <p>分析系统资源使用情况，识别 CPU 和内存瓶颈：
+     * <ul>
+     *   <li>CPU 瓶颈：平均 CPU 使用率 > 80%</li>
+     *   <li>内存瓶颈：平均内存使用量 > 8GB</li>
+     * </ul></p>
+     * 
+     * @param executionId 执行 ID
+     * @return 检测到的资源瓶颈列表
+     */
     private List<Bottleneck> detectResourceBottlenecks(Long executionId) {
         List<Bottleneck> bottlenecks = new ArrayList<>();
         
@@ -180,7 +207,7 @@ public class BottleneckDetector {
             return bottlenecks;
         }
 
-        // CPU bottleneck
+        // CPU 瓶颈检测：计算平均 CPU 使用率
         OptionalDouble avgCpu = systemMetrics.stream()
                 .map(SystemMetric::getCpuUsage)
                 .filter(Objects::nonNull)
@@ -196,14 +223,14 @@ public class BottleneckDetector {
             bottlenecks.add(bottleneck);
         }
 
-        // Memory bottleneck
+        // 内存瓶颈检测：计算平均内存使用量
         OptionalDouble avgMemory = systemMetrics.stream()
                 .map(SystemMetric::getMemoryUsedMb)
                 .filter(Objects::nonNull)
                 .mapToLong(m -> m)
                 .average();
 
-        if (avgMemory.isPresent() && avgMemory.getAsDouble() > 8 * 1024) { // 8GB
+        if (avgMemory.isPresent() && avgMemory.getAsDouble() > 8 * 1024) { // 8GB 阈值
             Bottleneck bottleneck = new Bottleneck();
             bottleneck.setType(BottleneckType.MEMORY_HIGH);
             bottleneck.setSeverity(Severity.MEDIUM);

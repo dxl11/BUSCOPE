@@ -84,7 +84,7 @@ public class MetricCorrelationEngine {
                     correlationRepository.save(correlation);
                 }
 
-                // Check for lock wait
+                // 检测锁等待：锁等待时间超过 10ms
                 if (sqlMetric.getLockWaitMs() != null && sqlMetric.getLockWaitMs() > 10) {
                     MetricCorrelation correlation = new MetricCorrelation();
                     correlation.setExecutionId(executionId);
@@ -98,6 +98,14 @@ public class MetricCorrelationEngine {
         }
     }
 
+    /**
+     * 关联系统事件与请求
+     * 
+     * <p>通过时间窗口关联系统指标（GC、CPU、内存）与 API 请求。
+     * 如果系统事件发生在请求执行期间，建立关联关系。</p>
+     * 
+     * @param executionId 执行 ID
+     */
     private void correlateSystemEvents(Long executionId) {
         List<ApiMetric> apiMetrics = apiMetricRepository.findByExecutionId(executionId);
         List<SystemMetric> systemMetrics = systemMetricRepository.findByExecutionId(executionId);
@@ -107,21 +115,23 @@ public class MetricCorrelationEngine {
                 continue;
             }
 
+            // 确定请求的时间窗口
             LocalDateTime requestStart = apiMetric.getStartTime();
             LocalDateTime requestEnd = apiMetric.getEndTime() != null ? 
-                    apiMetric.getEndTime() : requestStart.plusSeconds(10);
+                    apiMetric.getEndTime() : requestStart.plusSeconds(10); // 如果没有结束时间，假设 10 秒超时
 
-            // Check for GC pauses during request
+            // 检查请求执行期间的系统事件
             for (SystemMetric systemMetric : systemMetrics) {
                 if (systemMetric.getMetricTime() == null) {
                     continue;
                 }
 
+                // 判断系统事件时间窗口是否与请求时间窗口重叠（±1 秒容差）
                 if (isTimeOverlap(requestStart, requestEnd, 
                         systemMetric.getMetricTime().minusSeconds(1), 
                         systemMetric.getMetricTime().plusSeconds(1))) {
                     
-                    // Check for GC pause
+                    // 检测 GC 暂停：GC 耗时 > 50ms
                     if (systemMetric.getGcTimeMs() != null && systemMetric.getGcTimeMs() > 50) {
                         MetricCorrelation correlation = new MetricCorrelation();
                         correlation.setExecutionId(executionId);
@@ -132,7 +142,7 @@ public class MetricCorrelationEngine {
                         correlationRepository.save(correlation);
                     }
 
-                    // Check for high CPU
+                    // 检测 CPU 高：CPU 使用率 > 80%
                     if (systemMetric.getCpuUsage() != null && 
                             systemMetric.getCpuUsage().doubleValue() > 80) {
                         MetricCorrelation correlation = new MetricCorrelation();
@@ -144,15 +154,15 @@ public class MetricCorrelationEngine {
                         correlationRepository.save(correlation);
                     }
 
-                    // Check for high memory
+                    // 检测内存高：内存使用量 > 8GB
                     if (systemMetric.getMemoryUsedMb() != null && 
-                            systemMetric.getMemoryUsedMb() > 8 * 1024) { // 8GB threshold
+                            systemMetric.getMemoryUsedMb() > 8 * 1024) {
                         MetricCorrelation correlation = new MetricCorrelation();
                         correlation.setExecutionId(executionId);
                         correlation.setRequestId(apiMetric.getRequestId());
                         correlation.setCorrelationType(MetricCorrelation.CorrelationType.MEMORY_HIGH);
                         correlation.setCorrelationId(systemMetric.getId());
-                        correlation.setImpactMs(100); // Estimated impact
+                        correlation.setImpactMs(100); // 预估影响时长
                         correlationRepository.save(correlation);
                     }
                 }
@@ -160,19 +170,38 @@ public class MetricCorrelationEngine {
         }
     }
 
+    /**
+     * 判断两个时间窗口是否重叠
+     * 
+     * <p>用于判断系统事件是否发生在请求执行期间</p>
+     * 
+     * @param start1 第一个时间窗口的开始时间
+     * @param end1 第一个时间窗口的结束时间
+     * @param start2 第二个时间窗口的开始时间
+     * @param end2 第二个时间窗口的结束时间
+     * @return 如果时间窗口重叠返回 true
+     */
     private boolean isTimeOverlap(LocalDateTime start1, LocalDateTime end1,
                                   LocalDateTime start2, LocalDateTime end2) {
         return !start1.isAfter(end2) && !start2.isAfter(end1);
     }
 
+    /**
+     * 计算 CPU 使用率对请求的影响时长
+     * 
+     * <p>简单的启发式算法：CPU 使用率越高，影响越大</p>
+     * 
+     * @param cpuUsage CPU 使用率（百分比）
+     * @return 预估的影响时长（毫秒）
+     */
     private int calculateCpuImpact(double cpuUsage) {
-        // Simple heuristic: higher CPU usage = more impact
+        // 简单的启发式：CPU 使用率越高，影响越大
         if (cpuUsage > 90) {
-            return 200;
+            return 200; // CPU > 90%：高影响
         } else if (cpuUsage > 80) {
-            return 100;
+            return 100; // CPU > 80%：中等影响
         } else {
-            return 50;
+            return 50;  // CPU <= 80%：低影响
         }
     }
 }
